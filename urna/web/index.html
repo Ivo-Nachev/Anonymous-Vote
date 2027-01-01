@@ -1,0 +1,66 @@
+<!doctype html><html lang="bg"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Кога да се защитават проектите?</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:auto;padding:1rem}
+input,select,button{font:inherit;padding:.4rem;margin:.2rem 0;max-width:100%}#receipt{width:100%}pre{white-space:pre-wrap;word-break:break-all}</style></head><body>
+<h1>Кога да е защитата на курсовите работи?</h1>
+<h2>Гласуване</h2>
+<input id="id" placeholder="Номер (101)"> <input id="code" type="password" placeholder="Код"><br>
+<select id="choice"><option value="0">В края на януари</option><option value="1">В началото на февруари</option><option value="2">През март</option></select>
+<button id="vote">Гласувай</button>
+<h2>Проследяване</h2>
+<input id="receipt" placeholder="Разписка"><button id="track">Провери</button>
+<h2>Администриране на демото</h2>
+<button id="seal">Запечатай блок</button><button id="count">Резултати</button>
+<pre id="out" role="status"></pre>
+<script>
+const $=id=>document.getElementById(id),C=crypto.subtle,A='http://127.0.0.1:8000';
+const NODES=[8001,8002,8003,8004].map(p=>'http://127.0.0.1:'+p),NAMES=[...$('choice').options].map(o=>o.text);
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const sha=async s=>hex(await C.digest('SHA-256',new TextEncoder().encode(s)));
+const show=t=>$('out').textContent=t;
+async function call(u,body){const r=await fetch(u,body===undefined?{}:{method:'POST',body});const t=await r.text();if(!r.ok)throw Error(t);return t}
+function pow(b,e,m){let r=1n;b%=m;while(e){if(e&1n)r=r*b%m;b=b*b%m;e>>=1n}return r}
+function inv(a,m){let[o,r,s,t]=[a,m,1n,0n];while(r){const q=o/r;[o,r]=[r,o-q*r];[s,t]=[t,s-q*t]}return o===1n?(s%m+m)%m:null}
+async function first(path,body){for(const n of NODES){try{return await call(n+path,body)}catch(e){if(!(e instanceof TypeError))throw e}}throw Error('Няма достъпен възел')}
+// чете веригите и връща тази, която поне 3 възела споделят
+async function agreed(){
+  const all=await Promise.all(NODES.map(n=>call(n+'/chain').catch(()=>null)));
+  const c=all.find(x=>x!==null&&all.filter(y=>y===x).length>=3);
+  if(c===undefined)throw Error('Няма съгласие между поне 3 възела');
+  return c?c.split('\n').map(l=>l.split(' ')[2].split('|')):[];
+}
+let pending=null; // пази бюлетината за повторен опит
+$('vote').onclick=run(async()=>{
+  const id=$('id').value.trim(),choice=$('choice').value;
+  if(!pending||pending.id!==id){
+    const[n,e]=(await call(A+'/key')).split(' ').map(x=>BigInt('0x'+x));
+    const k=await C.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+    const pub=hex(await C.exportKey('spki',k.publicKey));
+    let h='';for(let i=0;i<8;i++)h+=await sha(i+'|'+pub);
+    let r,ri=null;while(ri===null){r=BigInt('0x'+hex(crypto.getRandomValues(new Uint8Array(256))))%n;ri=inv(r,n)}
+    pending={id,k,pub,n,e,ri,blinded:(BigInt('0x'+h)%n*pow(r,e,n)%n).toString(16)};
+  }
+  const p=pending;
+  if(!p.line){
+    const s=BigInt('0x'+await call(A+'/sign',[id,$('code').value,p.blinded].join(',')));
+    const sig=hex(await C.sign({name:'ECDSA',hash:'SHA-256'},p.k.privateKey,new TextEncoder().encode('izbor-1|'+choice)));
+    p.line=[p.pub,choice,sig,(s*p.ri%p.n).toString(16)].join(',');
+    $('receipt').value=await sha(p.line);
+  }
+  await first('/ballot',p.line);
+  pending=null;$('code').value='';
+  show('Гласът е приет. Запазете разписката:\n'+$('receipt').value);
+});
+$('track').onclick=run(async()=>{
+  const q=$('receipt').value.trim(),blocks=await agreed();
+  for(let i=0;i<blocks.length;i++)for(const b of blocks[i])
+    if(await sha(b)===q)return show(`Намерен в блок ${i+1}: ${NAMES[b.split(',')[1]]}`);
+  show('Още не е в запечатан блок или разписката е грешна.');
+});
+$('seal').onclick=run(async()=>show(await first('/seal','')));
+$('count').onclick=run(async()=>{
+  const all=(await agreed()).flat(),issued=await call(A+'/issued').catch(()=>'?');
+  show(NAMES.map((t,i)=>`${t}: ${all.filter(b=>b.split(',')[1]==i).length}`).join('\n')+`\nПреброени: ${all.length}, издадени права: ${issued}`);
+});
+function run(f){return async()=>{try{await f()}catch(e){show('Грешка: '+e.message)}}}
+</script></body></html>

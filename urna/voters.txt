@@ -1,0 +1,5 @@
+101 alfa
+102 beta
+103 gama
+104 delta
+105 epsilon
